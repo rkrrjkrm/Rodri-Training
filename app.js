@@ -15,7 +15,7 @@
     try { return Object.assign(base(), JSON.parse(localStorage.getItem(KEY)) || {}); }
     catch (e) { return base(); }
   }
-  function base() { return { profile: null, logs: {}, weights: [], machinePrefs: {}, mealPrefs: {}, runPrefs: {} }; }
+  function base() { return { profile: null, logs: {}, weights: [], machinePrefs: {}, mealPrefs: {}, runPrefs: {}, weekPlan: null, overrides: {}, ai: { key: '', model: 'claude-haiku-5-5' } }; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('No se pudo guardar en este navegador'); } }
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -29,7 +29,7 @@
     if (!S.logs[k]) S.logs[k] = { workouts: {}, food: { meals: {}, extras: [], water: 0, habits: {} } };
     const L = S.logs[k];
     L.workouts ||= {}; L.food ||= { meals: {}, extras: [], water: 0, habits: {} };
-    L.food.meals ||= {}; L.food.extras ||= []; L.food.habits ||= {};
+    L.food.meals ||= {}; L.food.extras ||= []; L.food.habits ||= {}; L.food.log ||= [];
     return L;
   }
 
@@ -73,10 +73,57 @@
       if (st && st.done) { const mm = macrosOf(scaledItems(m.options[st.opt ?? 0])); t.k += mm.k; t.p += mm.p; t.c += mm.c; t.f += mm.f; }
     });
     L.food.extras.forEach((e) => { t.k += +e.k || 0; t.p += +e.p || 0; });
+    L.food.log.forEach((e) => { t.k += +e.k || 0; t.p += +e.p || 0; t.c += +e.c || 0; t.f += +e.f || 0; });
     return t;
   }
 
-  function sessionFor(date) { return SESSIONS[WEEK[date.getDay()]]; }
+  /* ---------- plan semanal (se puede mover) ---------- */
+  const plan = () => S.weekPlan || WEEK;
+  function sessionFor(date) { return SESSIONS[S.overrides[keyOf(date)] || plan()[date.getDay()]]; }
+  const dateForDay = (dow) => weekRange().find((d) => d.getDay() === dow);
+  function moveSession(date, sid, always) {
+    const cur = sessionFor(date).id;
+    if (cur === sid) return;
+    if (always) {
+      const p = Object.assign({}, plan()); const dow = date.getDay();
+      const other = Object.keys(p).find((k) => +k !== dow && p[k] === sid);
+      p[dow] = sid; if (other !== undefined) p[other] = cur;
+      S.weekPlan = p;
+      weekRange().forEach((d) => delete S.overrides[keyOf(d)]);
+    } else {
+      const other = weekRange().find((d) => keyOf(d) !== keyOf(date) && sessionFor(d).id === sid);
+      S.overrides[keyOf(date)] = sid;
+      if (other) S.overrides[keyOf(other)] = cur;
+    }
+    save();
+  }
+  function moveSheet(date) {
+    const cur = sessionFor(date).id;
+    let always = false;
+    const opts = ['A', 'B', 'C', 'D', 'R1', 'R2', 'REST'];
+    const draw = () => {
+      openSheet(`<div class="grab"></div><div class="eyebrow">Mover entreno</div>
+        <h2 class="h-lg">¿Qué haces el <mark>${DAY_LONG[date.getDay()].toLowerCase()}</mark>?</h2>
+        <p class="sub" style="font-size:13px">Elige la sesión para ese día. La que había se pasa al día que queda libre.</p>
+        <div class="goal-chips" style="grid-template-columns:1fr 1fr;margin-top:16px" id="mvScope">
+          <button type="button" data-s="0" class="${always ? '' : 'on'}">Solo esta semana</button>
+          <button type="button" data-s="1" class="${always ? 'on' : ''}">Todas las semanas</button>
+        </div>
+        <div class="mv-list">${opts.map((id) => {
+          const s = SESSIONS[id]; const from = weekRange().find((d) => sessionFor(d).id === id);
+          return `<button class="mv-opt ${id === cur ? 'on' : ''}" data-mv="${id}">${tileFor(s, 'mv-tile')}
+            <span><b>${s.type === 'rest' ? 'Descanso' : s.code + ' · ' + s.title}</b><small>${id === cur ? 'Ahora en este día' : from ? 'Ahora el ' + DAY_LONG[from.getDay()].toLowerCase() : ''}</small></span></button>`;
+        }).join('')}</div>
+        <button class="btn block ghost sm" id="mvReset" style="margin-top:14px">Volver al plan original</button>`);
+      $$('#mvScope button').forEach((b) => b.onclick = () => { always = b.dataset.s === '1'; draw(); });
+      $$('[data-mv]').forEach((b) => b.onclick = () => {
+        const sid = b.dataset.mv; moveSession(date, sid, always); closeSheet(); rerender();
+        toast(sid === cur ? 'Sin cambios' : `Movido: ${SESSIONS[sid].type === 'rest' ? 'descanso' : SESSIONS[sid].title} el ${DAY_LONG[date.getDay()].toLowerCase()}`);
+      });
+      $('#mvReset').onclick = () => { S.weekPlan = null; S.overrides = {}; save(); closeSheet(); rerender(); toast('Plan original restaurado'); };
+    };
+    draw();
+  }
 
   function workoutStats(sid, W) {
     const s = SESSIONS[sid];
@@ -222,10 +269,12 @@
       </div>
       <div style="display:grid;gap:10px;margin-top:16px">
         <button class="btn block" id="pfEdit">Editar perfil</button>
+        <button class="btn block ghost" id="pfAI">✦ IA de nutrición ${S.ai && S.ai.key ? '· activa' : '· desactivada'}</button>
         <div class="grid2"><button class="btn ghost sm" id="pfBackup">Copia de seguridad</button><button class="btn ghost sm" id="pfImport">Restaurar copia</button></div>
         <button class="btn ghost sm" id="pfReset" style="color:var(--coral-2)">Borrar todos los datos</button>
       </div>`);
     $('#pfEdit').onclick = () => { closeSheet(); $('#main').hidden = true; $('#tabbar').hidden = true; $('#onboarding').hidden = false; renderOnboarding(); window.scrollTo(0, 0); };
+    $('#pfAI').onclick = () => { closeSheet(); aiSheet(); };
     $('#pfBackup').onclick = () => {
       const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
       download(URL.createObjectURL(blob), `forja-copia-${todayKey()}.json`); toast('Copia descargada');
@@ -282,7 +331,7 @@
       const s = sessionFor(d); const k = keyOf(d); const L = S.logs[k];
       const done = L && L.workouts && Object.values(L.workouts).some((W) => W.finished || W.done);
       const isT = k === keyOf(today); const sel = selIdx !== undefined && selIdx === d.getDay();
-      return `<button class="day ${s.type} ${isT ? 'today' : ''} ${sel ? 'sel' : ''} ${done ? 'done' : ''}" ${clickable ? `data-day="${d.getDay()}"` : ''}>
+      return `<button class="day ${s.type} ${isT ? 'today' : ''} ${sel ? 'sel' : ''} ${done ? 'done' : ''} ${S.overrides[k] ? 'moved' : ''}" ${clickable ? `data-day="${d.getDay()}"` : ''}>
         <b>${DAY_SHORT[d.getDay()]}</b><span>${dayGlyph(s)}</span></button>`;
     }).join('')}</div>`;
   }
@@ -312,11 +361,12 @@
         ${timeline(opt)}
         <a href="#entreno" class="btn block cream" style="margin-top:16px;position:relative;z-index:1">${W && W.done ? 'Ver carrera ✓' : 'Ver sesión y registrar →'}</a>`;
     } else {
-      hero = `<div class="eyebrow">Domingo · descanso activo</div>
+      hero = `<div class="eyebrow">${DAY_LONG[d.getDay()]} · descanso activo</div>
         <h2 class="h-xl">Hoy toca <mark>recargar</mark></h2>
         <p class="sub">El músculo crece cuando descansas. Paseo de 30-45′, movilidad y a dormir pronto.</p>
         <div class="chips">${s.focus.map((f) => `<span class="chip">${f}</span>`).join('')}</div>`;
     }
+    hero += `<button class="hero-move" data-move-today>${s.type === 'rest' ? '⇄ ¿Quieres entrenar hoy? Mueve un entreno' : '⇄ ¿Hoy no puedes? Mueve el entreno'}</button>`;
     return `
       <div class="card hero"><span class="spark" style="right:118px;top:30px">✦</span><span class="spark" style="right:10px;top:118px;font-size:11px">✦</span>${tileFor(s)}${hero}</div>
 
@@ -356,6 +406,7 @@
   bind.hoy = () => {
     $$('#water .glass').forEach((g) => g.onclick = () => { const L = log(); const i = +g.dataset.i; L.food.water = L.food.water === i + 1 ? i : i + 1; save(); rerender(); });
     $$('.habit').forEach((b) => b.onclick = () => { const L = log(); L.food.habits[b.dataset.h] = !L.food.habits[b.dataset.h]; save(); rerender(); });
+    $$('[data-move-today]').forEach((b) => b.onclick = () => moveSheet(new Date()));
     $$('[data-quickeat]').forEach((b) => b.onclick = () => { const id = b.dataset.quickeat; log().food.meals[id] = { opt: S.mealPrefs[id] ?? 0, done: true }; save(); rerender(); toast('Comida registrada'); });
   };
 
@@ -371,17 +422,18 @@
   function viewEntreno() {
     const today = new Date();
     if (entrenoDay === null) entrenoDay = today.getDay();
-    const s = SESSIONS[WEEK[entrenoDay]];
+    const s = sessionFor(dateForDay(entrenoDay));
     const isToday = entrenoDay === today.getDay();
     const intro = `<div class="eyebrow" style="margin-top:4px">Plan semanal</div>
       <h2 class="h-lg" style="margin-bottom:14px">4 fuerza <span style="color:var(--muted)">+</span> 2 running</h2>
       ${weekStrip(entrenoDay, true)}
-      <div class="legend"><span><i style="background:var(--coral)"></i>Fuerza</span><span><i style="background:var(--cream)"></i>Running</span><span><i style="background:#3A3D44"></i>Descanso</span></div>`;
+      <div class="legend"><span><i style="background:var(--coral)"></i>Fuerza</span><span><i style="background:var(--cream)"></i>Running</span><span><i style="background:#3A3D44"></i>Descanso</span><span><i class="mv-dot"></i>Movido</span></div>
+      <button class="move-btn" data-move>⇄ Mover el entreno del ${DAY_LONG[entrenoDay].toLowerCase()}</button>`;
     const note = !isToday && s.type !== 'rest' ? `<p class="sub" style="font-size:12.5px;margin:10px 2px 0">Estás viendo el ${DAY_LONG[entrenoDay].toLowerCase()}. Si lo haces hoy, se guarda con la fecha de hoy.</p>` : '';
     if (s.type === 'gym') return intro + note + gymView(s);
     if (s.type === 'run') return intro + note + runView(s);
     return intro + `<div class="card hero" style="margin-top:18px;min-height:0">${tileFor(s)}
-      <div class="eyebrow">Domingo</div><h2 class="h-xl">Día de <mark>descanso</mark></h2>
+      <div class="eyebrow">${DAY_LONG[entrenoDay]}</div><h2 class="h-xl">Día de <mark>descanso</mark></h2>
       <p class="sub">Recuperar también es entrenar.</p></div>
       <div class="card" style="margin-top:12px">
         ${['Paseo suave de 30-45 minutos', 'Movilidad: cadera, tobillo y columna torácica (10′)', 'Dormir 8 h y beber 2,5-3 L de agua', 'Prepara las comidas de la semana (batch cooking)', 'Revisa en Historial cuánto has progresado'].map((x, i) => `<div class="warmup" style="margin-top:${i ? 14 : 0}px"><div class="ic">${i + 1}</div><div style="padding-top:6px"><b>${x}</b></div></div>`).join('')}
@@ -479,7 +531,8 @@
 
   bind.entreno = () => {
     $$('[data-day]').forEach((b) => b.onclick = () => { entrenoDay = +b.dataset.day; rerender(false); window.scrollTo(0, 0); });
-    const s = SESSIONS[WEEK[entrenoDay]];
+    $$('[data-move]').forEach((b) => b.onclick = () => moveSheet(dateForDay(entrenoDay)));
+    const s = sessionFor(dateForDay(entrenoDay));
     if (s.type === 'gym') bindGym(s);
     if (s.type === 'run') bindRun(s);
   };
@@ -609,6 +662,8 @@
         </div>
       </div>
 
+      ${aiSection(L)}
+
       <div class="section-title"><h2>Menú de hoy</h2><span class="eyebrow muted">${MEALS.filter((m) => L.food.meals[m.id]?.done).length}/${MEALS.length}</span></div>
       ${MEALS.map((m) => mealCard(m, L)).join('')}
 
@@ -622,6 +677,176 @@
         ${['Reparte la proteína en las 5 comidas (25-40 g cada una).', 'Los días de fuerza, coloca los hidratos antes y después de entrenar.', 'Los días de running, desayuna 2-3 h antes o sal con algo ligero (plátano).', 'Aceite: mídelo con cuchara (1 cda ≈ 10 ml). Es lo que más se descontrola.', 'Si en 3 semanas el peso no se mueve como quieres, ajusta ±150 kcal.'].map((x, i) => `<div class="warmup" style="margin-top:${i ? 12 : 14}px"><div class="ic" style="width:26px;height:26px;font-size:12px">${i + 1}</div><div style="padding-top:2px">${x}</div></div>`).join('')}
       </div>`;
   }
+  /* ---------- registrar lo que comes (IA o estimación local) ---------- */
+  const AI = { text: '', img: null, res: null, busy: false, meal: null, err: '' };
+  const SLOTS = [['desayuno', 'Desayuno'], ['media', 'Media mañana'], ['comida', 'Comida'], ['merienda', 'Pre/post entreno'], ['cena', 'Cena'], ['snack', 'Picoteo']];
+  const slotName = (id) => (SLOTS.find((x) => x[0] === id) || SLOTS[5])[1];
+  function guessSlot() { const h = new Date().getHours(); return h < 11 ? 'desayuno' : h < 13 ? 'media' : h < 17 ? 'comida' : h < 20 ? 'merienda' : 'cena'; }
+  const hasAI = () => !!(S.ai && S.ai.key);
+  const sumItems = (items) => items.reduce((a, x) => { a.k += +x.kcal || 0; a.p += +x.proteina || 0; a.c += +x.carbohidratos || 0; a.f += +x.grasas || 0; return a; }, { k: 0, p: 0, c: 0, f: 0 });
+
+  function aiSection(L) {
+    const entries = L.food.log;
+    const r = AI.res; const tot = r ? sumItems(r.items) : null;
+    AI.meal ||= guessSlot();
+    return `
+      <div class="section-title"><h2>Lo que has comido</h2><span class="eyebrow muted">${hasAI() ? '✦ IA activa' : 'Modo básico'}</span></div>
+      <div class="card ai-card">
+        <p class="sub" style="margin:0 0 12px;font-size:13px">Escríbelo como se lo dirías a un amigo${hasAI() ? ' o haz una foto del plato' : ''}. ${hasAI() ? 'La IA calcula calorías y macros.' : 'Lo estimo con mi base de alimentos.'}</p>
+        <textarea id="aiText" class="ai-text" rows="3" placeholder="Ej: 2 huevos revueltos, una tostada con aceite y un café con leche">${esc(AI.text)}</textarea>
+        ${AI.img ? `<div class="ai-thumb"><img src="${AI.img}" alt="Foto de la comida"><button class="x" id="aiImgX" aria-label="Quitar foto">×</button></div>` : ''}
+        <div class="ai-row">
+          ${hasAI() ? `<label class="btn ghost sm ai-photo">📷 Foto<input type="file" accept="image/*" id="aiFile" hidden></label>` : ''}
+          <button class="btn sm" id="aiGo" ${AI.busy ? 'disabled' : ''} style="flex:1">${AI.busy ? 'Calculando…' : hasAI() ? '✦ Calcular con IA' : 'Calcular'}</button>
+        </div>
+        ${AI.err ? `<p class="ai-err">${esc(AI.err)}</p>` : ''}
+        ${!hasAI() ? `<button class="link ai-setup" id="aiSetup">✦ Activar IA (más precisa y con fotos) →</button>` : ''}
+        ${r ? `<div class="ai-result">
+          <div class="ai-res-head"><b>${Math.round(tot.k)} kcal</b><span>P ${Math.round(tot.p)} · C ${Math.round(tot.c)} · G ${Math.round(tot.f)}</span></div>
+          <ul class="extra-list">${r.items.map((x, i) => `<li><span>${esc(x.nombre)}<small class="ai-q">${esc(x.cantidad || '')}${x.gramos ? ` · ${Math.round(x.gramos)} g` : ''}${x.unknown ? ' · no reconocido' : ''}</small></span><em>${Math.round(x.kcal)} kcal</em><button class="x" data-airm="${i}">×</button></li>`).join('')}</ul>
+          ${r.nota ? `<p class="sub" style="font-size:12px;margin-top:8px">${esc(r.nota)}</p>` : ''}
+          <div class="seg ai-slots">${SLOTS.map(([id, n]) => `<button class="${AI.meal === id ? 'on' : ''}" data-slot="${id}">${n}</button>`).join('')}</div>
+          <div class="grid2"><button class="btn ghost sm" id="aiCancel">Descartar</button><button class="btn sm" id="aiAdd">Añadir al día ✓</button></div>
+        </div>` : ''}
+      </div>
+      ${entries.length ? `<div class="card tight" style="margin-top:12px">${entries.map((e, i) => `<div class="log-row">
+        <div class="log-ic">${e.src === 'ia' ? '✦' : '≈'}</div>
+        <div class="log-info"><small>${slotName(e.meal)}</small><b>${esc(e.text || e.items.map((x) => x.nombre).join(', '))}</b><span>P ${Math.round(e.p)} · C ${Math.round(e.c)} · G ${Math.round(e.f)}</span></div>
+        <div class="log-k">${Math.round(e.k)}<small>kcal</small></div><button class="x" data-rmlog="${i}">×</button></div>`).join('')}</div>` : ''}`;
+  }
+
+  const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const NUMW = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, medio: 0.5, media: 0.5 };
+  function parseQty(pre, entry) {
+    const [, , portion] = entry;
+    const m = pre.match(/(\d+(?:[.,]\d+)?)\s*(kg|g|gr|grs|gramos|ml|cl|l)\b/);
+    if (m) { const v = parseFloat(m[1].replace(',', '.')); const u = m[2]; return u === 'kg' || u === 'l' ? v * 1000 : u === 'cl' ? v * 10 : v; }
+    let n = 1; const nm = pre.match(/(\d+(?:[.,]\d+)?)/); if (nm) n = parseFloat(nm[1].replace(',', '.'));
+    else { const w = pre.split(/\s+/).find((x) => NUMW[x] !== undefined); if (w) n = NUMW[w]; }
+    if (/cucharadita/.test(pre)) return n * 5;
+    if (/cucharada/.test(pre)) return n * 10;
+    if (/vaso|taza/.test(pre)) return n * 250;
+    if (/punado/.test(pre)) return n * 30;
+    return n * portion;
+  }
+  function localEstimate(text) {
+    const parts = norm(text).split(/,|;|\+|\n|\sy\s|\stambien\s/).map((x) => x.trim()).filter(Boolean);
+    const items = [];
+    parts.forEach((part) => {
+      let rest = part; const found = [];
+      FOOD_DB.forEach((e) => {
+        for (const kw of e[0]) {
+          const i = rest.indexOf(kw);
+          if (i >= 0) { found.push({ e, i, kw }); rest = rest.slice(0, i) + ' '.repeat(kw.length) + rest.slice(i + kw.length); break; }
+        }
+      });
+      if (!found.length) { items.push({ nombre: part, cantidad: '', gramos: 0, kcal: 0, proteina: 0, carbohidratos: 0, grasas: 0, unknown: true }); return; }
+      found.sort((a, b) => a.i - b.i);
+      found.forEach((f, j) => {
+        const pre = part.slice(j ? found[j - 1].i + found[j - 1].kw.length : 0, f.i);
+        const g = parseQty(pre, f.e); const r = g / 100; const [, name, portion, unit, k, p, c, fa] = f.e;
+        const nUnits = Math.round((g / portion) * 10) / 10;
+        items.push({ nombre: name, cantidad: nUnits === 1 ? `1 ${unit}` : `${nUnits} × ${unit}`, gramos: g, kcal: k * r, proteina: p * r, carbohidratos: c * r, grasas: fa * r });
+      });
+    });
+    const unk = items.filter((x) => x.unknown).length;
+    return { items, nota: unk ? 'Hay alimentos que no reconozco: quítalos o actívame la IA para calcularlos bien.' : 'Estimación con raciones típicas. Indica gramos (p. ej. "150 g de arroz") para afinar.' };
+  }
+
+  const AI_SYSTEM = 'Eres un nutricionista deportivo. El usuario te dice (o muestra en foto) lo que ha comido, normalmente comida española. Identifica cada alimento, estima la cantidad en gramos (usa raciones típicas en España si no la indica, y en fotos estima por el tamaño del plato) y calcula kcal, proteína, carbohidratos y grasas de cada uno. Cuenta el aceite de cocinar si es probable. Responde siempre con la herramienta registrar_comida, con nombres en español.';
+  const AI_TOOL = {
+    name: 'registrar_comida', description: 'Registra los alimentos con su estimación nutricional.',
+    input_schema: { type: 'object', properties: {
+      items: { type: 'array', items: { type: 'object', properties: {
+        nombre: { type: 'string' }, cantidad: { type: 'string', description: 'Ración en lenguaje natural, p. ej. "2 unidades" o "1 plato"' },
+        gramos: { type: 'number' }, kcal: { type: 'number' }, proteina: { type: 'number' }, carbohidratos: { type: 'number' }, grasas: { type: 'number' },
+      }, required: ['nombre', 'cantidad', 'gramos', 'kcal', 'proteina', 'carbohidratos', 'grasas'] } },
+      nota: { type: 'string', description: 'Comentario breve y útil (máx. 20 palabras), p. ej. supuestos hechos.' },
+    }, required: ['items'] },
+  };
+  async function aiEstimate(text, img) {
+    const content = [];
+    if (img) { const [meta, data] = img.split(','); content.push({ type: 'image', source: { type: 'base64', media_type: meta.slice(5, meta.indexOf(';')), data } }); }
+    content.push({ type: 'text', text: text || 'Esto es lo que he comido (mira la foto).' });
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': S.ai.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: S.ai.model || 'claude-haiku-5-5', max_tokens: 1500, system: AI_SYSTEM, tools: [AI_TOOL], tool_choice: { type: 'tool', name: 'registrar_comida' }, messages: [{ role: 'user', content }] }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) throw new Error('La clave de la IA no es válida. Revísala en el perfil.');
+      if (res.status === 429) throw new Error('Demasiadas peticiones seguidas. Espera un momento.');
+      throw new Error(data.error?.message || `Error ${res.status} de la IA`);
+    }
+    const tu = (data.content || []).find((c) => c.type === 'tool_use');
+    if (!tu || !tu.input?.items?.length) throw new Error('La IA no ha reconocido ningún alimento. Prueba a describirlo con más detalle.');
+    return tu.input;
+  }
+  function resizeImage(file) {
+    return new Promise((ok, ko) => {
+      const fr = new FileReader();
+      fr.onload = () => { const im = new Image(); im.onload = () => {
+        const sc = Math.min(1, 1024 / Math.max(im.width, im.height)); const c = document.createElement('canvas');
+        c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        ok(c.toDataURL('image/jpeg', 0.82));
+      }; im.onerror = ko; im.src = fr.result; };
+      fr.onerror = ko; fr.readAsDataURL(file);
+    });
+  }
+  function bindAI() {
+    const ta = $('#aiText'); if (!ta) return;
+    ta.oninput = () => { AI.text = ta.value; };
+    $('#aiSetup') && ($('#aiSetup').onclick = aiSheet);
+    $('#aiFile') && ($('#aiFile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { AI.img = await resizeImage(f); AI.err = ''; } catch (er) { AI.err = 'No he podido leer esa foto.'; } rerender(); });
+    $('#aiImgX') && ($('#aiImgX').onclick = () => { AI.img = null; rerender(); });
+    $('#aiGo').onclick = async () => {
+      AI.text = ta.value.trim(); AI.err = '';
+      if (!AI.text && !AI.img) { AI.err = 'Escribe lo que has comido' + (hasAI() ? ' o añade una foto.' : '.'); rerender(); return; }
+      if (!hasAI()) { AI.res = localEstimate(AI.text); AI.res.src = 'local'; rerender(); return; }
+      AI.busy = true; rerender();
+      try { AI.res = await aiEstimate(AI.text, AI.img); AI.res.src = 'ia'; }
+      catch (er) { AI.err = er.message === 'Failed to fetch' ? 'No hay conexión con la IA. Revisa tu internet.' : er.message; }
+      AI.busy = false; rerender();
+    };
+    $$('[data-airm]').forEach((b) => b.onclick = () => { AI.res.items.splice(+b.dataset.airm, 1); if (!AI.res.items.length) AI.res = null; rerender(); });
+    $$('[data-slot]').forEach((b) => b.onclick = () => { AI.meal = b.dataset.slot; rerender(); });
+    $('#aiCancel') && ($('#aiCancel').onclick = () => { AI.res = null; rerender(); });
+    $('#aiAdd') && ($('#aiAdd').onclick = () => {
+      const t = sumItems(AI.res.items.filter((x) => !x.unknown));
+      log().food.log.push({ meal: AI.meal, text: AI.text, items: AI.res.items.filter((x) => !x.unknown), k: t.k, p: t.p, c: t.c, f: t.f, src: AI.res.src, at: Date.now() });
+      save(); Object.assign(AI, { text: '', img: null, res: null, err: '' }); rerender(); toast(`Añadido: ${Math.round(t.k)} kcal`);
+    });
+    $$('[data-rmlog]').forEach((b) => b.onclick = () => { log().food.log.splice(+b.dataset.rmlog, 1); save(); rerender(); });
+  }
+  function aiSheet() {
+    const a = S.ai || {};
+    openSheet(`<div class="grab"></div><div class="eyebrow">✦ IA de nutrición</div>
+      <h2 class="h-lg">Calorías con <mark>IA</mark></h2>
+      <p class="sub" style="font-size:13.5px">Usa Claude, la IA de Anthropic. Necesitas una clave de API propia: créala en <b style="color:var(--cream)">console.anthropic.com</b> → API Keys. Cada cálculo cuesta menos de un céntimo.</p>
+      <label class="field" style="margin-top:16px"><span>Clave de API</span><input class="input" id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(a.key || '')}"></label>
+      <div class="field" style="margin-top:14px"><span>Modelo</span><div class="goal-chips" style="grid-template-columns:1fr 1fr" id="aiModel">
+        <button type="button" data-m="claude-haiku-5-5" class="${(a.model || 'claude-haiku-5-5') === 'claude-haiku-5-5' ? 'on' : ''}">Haiku · rápido</button>
+        <button type="button" data-m="claude-sonnet-5-5" class="${a.model === 'claude-sonnet-5-5' ? 'on' : ''}">Sonnet · más preciso</button></div></div>
+      <p class="sub" style="font-size:12px;margin-top:12px">🔒 La clave se guarda solo en este dispositivo y solo se envía a Anthropic. No la compartas y no dejes que otros usen la app con tu clave puesta.</p>
+      <p class="ai-err" id="aiMsg" hidden></p>
+      <div class="grid2" style="margin-top:16px"><button class="btn ghost sm" id="aiTest">Probar</button><button class="btn sm" id="aiSave">Guardar</button></div>
+      ${a.key ? '<button class="btn block ghost sm" id="aiDel" style="margin-top:10px;color:var(--coral-2)">Quitar clave</button>' : ''}`);
+    let model = a.model || 'claude-haiku-5-5';
+    $$('#aiModel button').forEach((b) => b.onclick = () => { model = b.dataset.m; $$('#aiModel button').forEach((x) => x.classList.toggle('on', x === b)); });
+    const msg = (t, ok) => { const m = $('#aiMsg'); m.hidden = false; m.textContent = t; m.style.color = ok ? 'var(--ok)' : ''; };
+    $('#aiSave').onclick = () => { S.ai = { key: $('#aiKey').value.trim(), model }; save(); closeSheet(); rerender(); toast(S.ai.key ? 'IA activada ✦' : 'IA desactivada'); };
+    $('#aiTest').onclick = async () => {
+      const prev = S.ai; S.ai = { key: $('#aiKey').value.trim(), model };
+      if (!S.ai.key) { S.ai = prev; return msg('Pega primero tu clave.'); }
+      msg('Probando…', true);
+      try { const r = await aiEstimate('1 plátano'); msg(`✓ Funciona: 1 plátano ≈ ${Math.round(r.items[0].kcal)} kcal`, true); }
+      catch (er) { msg(er.message === 'Failed to fetch' ? 'No hay conexión con la IA.' : er.message); }
+      S.ai = prev;
+    };
+    $('#aiDel') && ($('#aiDel').onclick = () => { S.ai = { key: '', model }; save(); closeSheet(); rerender(); toast('Clave eliminada'); });
+  }
+
   function mealCard(m, L) {
     const st = L.food.meals[m.id] || {}; const oi = st.opt ?? S.mealPrefs[m.id] ?? 0;
     const items = scaledItems(m.options[oi]); const mm = macrosOf(items);
@@ -634,6 +859,7 @@
         <button class="eat-btn" data-eat>${st.done ? '✓ Comido' : 'Marcar comido'}</button></div></div>`;
   }
   bind.nutricion = () => {
+    bindAI();
     $$('.meal').forEach((c) => {
       const id = c.dataset.meal;
       $$('[data-mopt]', c).forEach((b) => b.onclick = () => {
@@ -690,7 +916,7 @@
   }
   function hasContent(L) {
     if (!L) return false;
-    return isDayActive(L) || Object.values(L.food?.meals || {}).some((m) => m.done) || (L.food?.extras || []).length > 0 || (L.food?.water || 0) > 0;
+    return isDayActive(L) || Object.values(L.food?.meals || {}).some((m) => m.done) || (L.food?.log || []).length > 0 || (L.food?.extras || []).length > 0 || (L.food?.water || 0) > 0;
   }
   function heatmap() {
     const mon = weekRange()[0]; const start = new Date(mon); start.setDate(mon.getDate() - 28);
@@ -732,6 +958,7 @@
         });
       } else lines += `<div class="hd-line"><span>${s.options[W.opt ?? 0].name}</span><span>${W.km} km · ${W.min} min · ${paceStr(W.min / W.km)}/km · RPE ${W.rpe}</span></div>`;
     });
+    (L.food?.log || []).forEach((e) => { lines += `<div class="hd-line"><span>${e.src === 'ia' ? '✦ ' : ''}${esc(e.text || e.items.map((x) => x.nombre).join(', '))}</span><span>${Math.round(e.k)} kcal</span></div>`; });
     lines += `<div class="hd-line"><span>Calorías</span><span>${Math.round(fd.k)} / ${t.kcal} kcal</span></div>
       <div class="hd-line"><span>Proteína</span><span>${Math.round(fd.p)} / ${t.prot} g</span></div>
       <div class="hd-line" style="border:0"><span>Agua</span><span>${((L.food?.water || 0) * .25).toFixed(2).replace(/\.?0+$/, '')} L</span></div>`;

@@ -476,6 +476,7 @@
         <div class="ex-title"><div class="muscle">${ex.muscle}</div><h3>${ex.name}</h3>
           <div class="ex-pres"><span class="pill">${ex.sets} × ${ex.reps}</span><span class="pill"><em>Desc.</em> ${ex.rest >= 60 ? (ex.rest / 60).toString().replace('.5', ':30') + '′' : ex.rest + '″'}</span><span class="pill"><em>RIR</em> ${ex.rir}</span></div>
         </div></div>
+      ${window.exerciseSVG ? `<div class="ex-ill">${exerciseSVG(ex.id)}<span class="ill-tag"><i></i>${ex.muscle}</span></div>` : ''}
       <div class="machines">${ex.options.map((o, j) => `<button class="mach ${j === optIdx ? 'on' : ''}" data-mach="${j}"><span class="opt">OPCIÓN ${j + 1}</span><small>${BRANDS[o.brand].short}</small><strong>${o.name}</strong></button>`).join('')}</div>
       <div class="tip">${ex.tip}</div>
       ${prev ? `<div class="prev">Última vez: <b>${prev.kg || '–'} kg × ${prev.reps || '–'}</b> · ${parseKey(prev.k).getDate()} ${MONTHS[parseKey(prev.k).getMonth()]}</div>` : ''}

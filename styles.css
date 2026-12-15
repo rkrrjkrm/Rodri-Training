@@ -503,7 +503,12 @@ input[type=range] { width: 100%; accent-color: var(--coral); }
 .log-k small { display: block; font-size: 10px; color: var(--muted); font-weight: 700; }
 
 /* ---------- ilustraciones de ejercicios ---------- */
-.ex-ill { position: relative; margin: 0 18px 12px; height: 150px; border-radius: 16px; background: radial-gradient(120% 90% at 50% 110%, rgba(234, 71, 92, .12), transparent 60%), #100D12; border: 1px solid var(--line); display: grid; place-items: center; overflow: hidden; }
+.ex-ill { position: relative; margin: 0 18px 12px; height: 150px; border-radius: 16px; background: radial-gradient(120% 90% at 50% 110%, rgba(234, 71, 92, .12), transparent 60%), #100D12; border: 1px solid var(--line); display: flex; overflow: hidden; }
+.ill-photo { flex: 0 0 46%; margin: 8px 0 8px 8px; border-radius: 12px; background: #fff; display: grid; place-items: center; padding: 6px; cursor: zoom-in; }
+.ill-photo img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.ill-anim { position: relative; flex: 1; display: grid; place-items: center; min-width: 0; }
 .ill-svg { height: 100%; width: auto; max-width: 100%; display: block; padding: 8px 0 4px; }
-.ill-tag { position: absolute; left: 10px; bottom: 9px; font-size: 10.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--cream); background: rgba(11, 10, 14, .75); padding: 5px 9px 5px 8px; border-radius: 8px; display: flex; align-items: center; gap: 6px; }
+.photo-big { margin-top: 16px; background: #fff; border-radius: 18px; padding: 16px; display: grid; place-items: center; }
+.photo-big img { max-width: 100%; max-height: 52vh; object-fit: contain; }
+.ill-tag { position: absolute; right: 8px; top: 8px; font-size: 10.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--cream); background: rgba(11, 10, 14, .75); padding: 5px 9px 5px 8px; border-radius: 8px; display: flex; align-items: center; gap: 6px; }
 .ill-tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--coral); }

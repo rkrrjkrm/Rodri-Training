@@ -476,7 +476,8 @@
         <div class="ex-title"><div class="muscle">${ex.muscle}</div><h3>${ex.name}</h3>
           <div class="ex-pres"><span class="pill">${ex.sets} × ${ex.reps}</span><span class="pill"><em>Desc.</em> ${ex.rest >= 60 ? (ex.rest / 60).toString().replace('.5', ':30') + '′' : ex.rest + '″'}</span><span class="pill"><em>RIR</em> ${ex.rir}</span></div>
         </div></div>
-      ${window.exerciseSVG ? `<div class="ex-ill">${exerciseSVG(ex.id)}<span class="ill-tag"><i></i>${ex.muscle}</span></div>` : ''}
+      <div class="ex-ill"><button class="ill-photo" data-photo aria-label="Ver la máquina en grande"><img src="${machineImg(ex.options[optIdx])}" alt="${ex.options[optIdx].name}" loading="lazy" onerror="this.parentNode.remove()"></button>
+        <div class="ill-anim">${window.exerciseSVG ? exerciseSVG(ex.id) : ''}<span class="ill-tag"><i></i>${ex.muscle}</span></div></div>
       <div class="machines">${ex.options.map((o, j) => `<button class="mach ${j === optIdx ? 'on' : ''}" data-mach="${j}"><span class="opt">OPCIÓN ${j + 1}</span><small>${BRANDS[o.brand].short}</small><strong>${o.name}</strong></button>`).join('')}</div>
       <div class="tip">${ex.tip}</div>
       ${prev ? `<div class="prev">Última vez: <b>${prev.kg || '–'} kg × ${prev.reps || '–'}</b> · ${parseKey(prev.k).getDate()} ${MONTHS[parseKey(prev.k).getMonth()]}</div>` : ''}
@@ -492,6 +493,16 @@
         }).join('')}
         <button class="add-set" data-addset>+ Añadir serie</button>
       </div></div>`;
+  }
+
+  const machineImg = (o) => `${o.brand.toLowerCase()}-${o.name.split(' (')[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.jpg?v=5`;
+  function photoSheet(ex) {
+    const o = ex.options[S.machinePrefs[ex.id] ?? 0];
+    openSheet(`<div class="grab"></div><div class="eyebrow">${BRANDS[o.brand].name}</div>
+      <h2 class="h-lg">${o.name}</h2><p class="sub">${ex.name} · ${ex.muscle}</p>
+      <div class="photo-big"><img src="${machineImg(o)}" alt="${o.name}"></div>
+      <button class="btn block ghost sm" id="phClose" style="margin-top:14px">Cerrar</button>`);
+    $('#phClose').onclick = closeSheet;
   }
 
   function runView(s) {
@@ -544,9 +555,11 @@
       const exId = card.dataset.ex; const ex = s.exercises.find((e) => e.id === exId);
       $$('[data-mach]', card).forEach((b) => b.onclick = () => {
         S.machinePrefs[exId] = +b.dataset.mach; save();
+        const img = $('[data-photo] img', card); if (img) { const o = ex.options[+b.dataset.mach]; img.src = machineImg(o); img.alt = o.name; }
         $$('[data-mach]', card).forEach((x) => x.classList.toggle('on', x === b));
         toast(`Cambiado a ${ex.options[+b.dataset.mach].name}`);
       });
+      $('[data-photo]', card) && ($('[data-photo]', card).onclick = () => photoSheet(ex));
       $$('.set-row[data-set]', card).forEach((row) => {
         const j = +row.dataset.set;
         const rowObj = () => { const W = getW(); W.sets[exId] ||= []; while (W.sets[exId].length <= j) W.sets[exId].push({}); return W.sets[exId][j]; };
